@@ -29,7 +29,6 @@ object Reminders {
         context.getSystemService(NotificationManager::class.java).cancel(record.id, 1)
     }
     fun schedule(context: Context, record: ThoughtRecord) {
-        cancel(context, record)
         if (record.templateId != "review" || record.reviewCompleted) return
         val at = record.reminderAt ?: return
         if (at <= System.currentTimeMillis()) return
@@ -39,8 +38,8 @@ object Reminders {
         val oldById = previous.associateBy { it.id }
         val nextById = next.associateBy { it.id }
         fun changed(old: ThoughtRecord?, current: ThoughtRecord?): Boolean = force || old == null || current == null || old.title != current.title || old.reminderAt != current.reminderAt || old.reviewCompleted != current.reviewCompleted || old.templateId != current.templateId
-        previous.filter { changed(it, nextById[it.id]) }.forEach { cancel(context, it) }
-        next.filter { changed(oldById[it.id], it) }.forEach { schedule(context, it) }
+        previous.filter { it.reminderAt != null && changed(it, nextById[it.id]) }.forEach { cancel(context, it) }
+        next.filter { it.reminderAt != null && changed(oldById[it.id], it) }.forEach { schedule(context, it) }
     }
     fun notify(context: Context, record: ThoughtRecord) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
