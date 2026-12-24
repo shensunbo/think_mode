@@ -1,0 +1,52 @@
+package com.example.thinkingmode.storage
+
+import android.content.Context
+import android.util.AtomicFile
+import com.example.thinkingmode.model.Backup
+import com.example.thinkingmode.model.Templates
+import com.example.thinkingmode.model.ThoughtRecord
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+
+class RecordStore(context: Context) {
+    private val file = AtomicFile(File(context.filesDir, "thought_records.json"))
+    companion object {
+        const val MAX_BACKUP_BYTES = 8 * 1024 * 1024
+        val json = Json { prettyPrint = true; encodeDefaults = true; ignoreUnknownKeys = false }
+        fun encode(records: List<ThoughtRecord>): String = json.encodeToString(Backup(formatVersion = 1, records = records))
+        fun decode(text: String): List<ThoughtRecord> {
+            require(text.toByteArray(Charsets.UTF_8).size <= MAX_BACKUP_BYTES) { "备份超过 8 MB，暂时无法导入。" }
+            val backup = try { json.decodeFromString<Backup>(text) } catch (_: Exception) { throw IllegalArgumentException("文件不是有效的思考手记备份，或内容已损坏。") }
+            require(backup.formatVersion == 1) { "暂不支持此备份版本，请使用版本 1 的备份。" }
+            require(backup.records.size <= 5000) { "备份记录超过 5000 条。" }
+            val records = backup.records
+            require(records.map { it.id }.distinct().size == records.size) { "备份含有重复记录编号。" }
+            records.forEach { record ->
+                require(record.id.isNotBlank() && record.id.length <= 100) { "备份记录编号无效。" }
+                require(Templates.all.any { it.id == record.templateId }) { "备份包含尚不支持的模板。" }
+                require(record.title.length <= 1000 && record.fields.size <= 100 && record.fields.all { it.key.length <= 100 && it.value.length <= 100000 }) { "备份字段过长或结构无效。" }
+                require(record.createdAt > 0 && record.updatedAt > 0 && (record.reminderAt == null || record.reminderAt > 0)) { "备份时间无效。" }
+                require(record.sourceId == null || (record.templateId == "review" && record.sourceId != record.id && records.any { it.id == record.sourceId })) { "备份中的来源关联无效。" }
+                require(record.sourceTitle == null || record.sourceTitle.length <= 1000) { "备份来源标题过长。" }
+                require(record.templateId == "review" || (!record.reviewCompleted && record.reminderAt == null)) { "非复盘记录含有复盘状态或提醒。" }
+                require((record.templateId == "matrix") == (record.matrix != null)) { "备份矩阵结构不完整。" }
+                record.matrix?.let { matrix ->
+                    require(matrix.criteria.size in 1..30 && matrix.options.size in 1..30) { "矩阵最多支持 30 个标准和 30 个方案。" }
+                    require(matrix.criteria.map { it.id }.distinct().size == matrix.criteria.size && matrix.options.map { it.id }.distinct().size == matrix.options.size) { "矩阵中含有重复编号。" }
+                    require(matrix.criteria.all { it.id.isNotBlank() && it.id.length <= 100 && it.name.length <= 1000 && it.weight.length <= 32 }) { "矩阵标准无效。" }
+                    require(matrix.options.all { o -> o.id.isNotBlank() && o.id.length <= 100 && o.name.length <= 1000 && o.scores.size <= 30 && o.scores.all { it.key in matrix.criteria.map { c -> c.id } && it.value.length <= 32 } }) { "矩阵评分结构无效。" }
+                }
+            }
+            return records
+        }
+    }
+    @Synchronized fun load(): List<ThoughtRecord> = if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) emptyList() else decode(file.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() })
+    @Synchronized fun write(records: List<ThoughtRecord>) {
+        val encoded = encode(records)
+        decode(encoded) // Never write a payload that this version cannot restore.
+        val stream = file.startWrite()
+        try { stream.write(encoded.toByteArray(Charsets.UTF_8)); file.finishWrite(stream) }
+        catch (error: Exception) { file.failWrite(stream); throw error }
+    }
+}
