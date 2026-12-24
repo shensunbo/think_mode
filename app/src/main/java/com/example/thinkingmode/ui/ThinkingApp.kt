@@ -129,7 +129,7 @@ import kotlinx.coroutines.withContext
                             0 -> ModelLibrary(model.records, { edit(Templates.create(it)) }, ::edit)
                             1 -> RecordList(model.records, false, ::detail) { tab = 0 }
                             2 -> RecordList(model.records, true, ::detail) { edit(Templates.create("review")) }
-                            else -> Settings(Modifier, model.records.size, model.busy || fileBusy, model.storageHealthy,
+                            else -> Settings(model, Modifier, model.records.size, model.busy || fileBusy, model.storageHealthy,
                                 onExport = { export.launch("思考手记备份-${System.currentTimeMillis()}.json") },
                                 onImport = { restore.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
                                 onRetry = { model.reload() })
@@ -139,19 +139,36 @@ import kotlinx.coroutines.withContext
             }
         }
     }
+    BackupDialogs(model) { count ->
+        selectedId = null
+        previousId = null
+        pages.removeState(1)
+        pages.removeState(2)
+        route = "home"
+        tab = 1
+        feedback = "已恢复 $count 条记录。"
+    }
     if (pendingTarget != null) AlertDialog(onDismissRequest={pendingTarget=null}, title={Text("有一条复盘提醒")}, text={Text("你正在编辑草稿。请先保存或返回，再从待复盘中查看提醒记录。")}, confirmButton={TextButton(onClick={pendingTarget=null}) {Text("继续编辑")}})
-    if (pendingImport != null) AlertDialog(onDismissRequest={if (!model.busy) pendingImport=null}, title={Text("确认恢复备份？")}, text={Text("备份已通过格式校验，共 ${pendingImport!!.size} 条记录。恢复将替换设备上现有的 ${model.records.size} 条记录，并重新安排未来的提醒。建议先导出当前记录。")}, confirmButton={TextButton(enabled=!model.busy, onClick={val incoming=pendingImport!!; model.restore(incoming) {pendingImport=null; selectedId=null; previousId=null; pages.removeState(1); pages.removeState(2); route="home"; tab=1; feedback="已恢复 ${incoming.size} 条记录。"}}) {Text(if(model.busy) "正在恢复…" else "替换并恢复")}}, dismissButton={TextButton(enabled=!model.busy,onClick={pendingImport=null}) {Text("取消")}})
+    if (pendingImport != null) AlertDialog(onDismissRequest={if (!model.busy) pendingImport=null}, title={Text("确认恢复备份？")}, text={Text("备份已通过格式校验，共 ${pendingImport!!.size} 条记录。恢复将替换设备上现有的 ${model.records.size} 条记录，并重新安排未来的提醒。将保留恢复前的非空记录作为本机副本。")}, confirmButton={TextButton(enabled=!model.busy, onClick={val incoming=pendingImport!!; model.restore(incoming) {pendingImport=null; selectedId=null; previousId=null; pages.removeState(1); pages.removeState(2); route="home"; tab=1; feedback="已恢复 ${incoming.size} 条记录。"}}) {Text(if(model.busy) "正在恢复…" else "替换并恢复")}}, dismissButton={TextButton(enabled=!model.busy,onClick={pendingImport=null}) {Text("取消")}})
     val message=model.error ?: feedback
     if (message != null) AlertDialog(onDismissRequest={model.error=null; feedback=null}, title={Text(if (model.error != null) "请留意" else "提示")}, text={Text(message)}, confirmButton={TextButton(onClick={model.error=null; feedback=null}) {Text("知道了")}})
 }
 
-@Composable private fun Settings(modifier: Modifier, count: Int, busy: Boolean, storageHealthy: Boolean, onExport: () -> Unit, onImport: () -> Unit, onRetry: () -> Unit) {
+@Composable private fun Settings(model: ThoughtViewModel, modifier: Modifier, count: Int, busy: Boolean, storageHealthy: Boolean, onExport: () -> Unit, onImport: () -> Unit, onRetry: () -> Unit) {
     LazyColumn(modifier.fillMaxSize(), contentPadding=PaddingValues(20.dp), verticalArrangement=Arrangement.spacedBy(20.dp)) {
-        item {Column(Modifier.padding(top=16.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {Text("设置", style=MaterialTheme.typography.headlineMedium); Hint("思考手记 0.2.0 · 当前有 $count 条记录")}}
+        item {Column(Modifier.padding(top=16.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {Text("设置", style=MaterialTheme.typography.headlineMedium); Hint("思考手记 0.3.0 · 当前有 $count 条记录")}}
         if (!storageHealthy) item {NoteCard {Text("本地读取遇到问题", color=MaterialTheme.colorScheme.error); Hint("原文件已保留。你可以重试读取，或选择有效备份恢复。恢复前请确认备份正确。"); OutlinedButton(onClick=onRetry, enabled=!busy) {Text("重试读取")}}}
-        item {NoteCard {Text("备份与恢复", style=MaterialTheme.typography.titleLarge); Hint("备份包含所有正文、矩阵评分、来源关联、复盘状态和提醒时间。文件为可读 JSON，请放在安全的位置。"); Button(onClick=onExport,enabled=!busy && storageHealthy, modifier=Modifier.fillMaxWidth()) {Text("导出 JSON 备份")}; OutlinedButton(onClick=onImport,enabled=!busy, modifier=Modifier.fillMaxWidth()) {Text("从 JSON 备份恢复")}; Hint("恢复前会校验文件并再次确认；确认后将替换当前全部记录。"); if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())}}
-        item {NoteCard {Text("关于本机数据", style=MaterialTheme.typography.titleLarge); Hint("所有记录离线保存在本机，无需登录，不会上传至服务器。卸载应用或清除应用数据会移除手记，请定期手动备份。"); Hint("选择云盘作为备份位置时，文件由该文件服务管理。")}}
+        item { RemoteBackup(model, busy) }
+        if (model.hasPrevious) item {
+            NoteCard {
+                Text("恢复前的本机副本", style = MaterialTheme.typography.titleMedium)
+                Hint("只保留最近一次恢复前的非空记录。")
+                OutlinedButton(model::previous, enabled = !busy) { Text("预览本机副本") }
+            }
+        }
+        item {NoteCard {Text("本地备份与恢复", style=MaterialTheme.typography.titleLarge); Hint("备份包含所有正文、矩阵评分、来源关联、复盘状态和提醒时间。文件为可读 JSON，请放在安全的位置。"); Button(onClick=onExport,enabled=!busy && storageHealthy, modifier=Modifier.fillMaxWidth()) {Text("导出 JSON 备份")}; OutlinedButton(onClick=onImport,enabled=!busy, modifier=Modifier.fillMaxWidth()) {Text("从 JSON 备份恢复")}; Hint("恢复前会校验文件并再次确认；确认后将替换当前全部记录。"); if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())}}
+        item {NoteCard {Text("关于本机数据", style=MaterialTheme.typography.titleLarge); Hint("日常记录离线保存，只有手动备份时才会上传。卸载应用或清除应用数据会移除手记，请定期手动备份。"); Hint("选择云盘作为备份位置时，文件由该文件服务管理。")}}
         item {NoteCard {Text("关于复盘提醒", style=MaterialTheme.typography.titleLarge); Hint("在复盘编辑页设置提醒时间。通知需要系统授权，拒绝权限不会影响保存。提醒可能因系统省电限制延迟，已过期的提醒不会在重启或恢复后补发。")}}
-        item {Hint("思考手记 · 本机离线使用", Modifier.padding(vertical=12.dp))}
+        item {Hint("思考手记 · 离线记录，按需备份", Modifier.padding(vertical=12.dp))}
     }
 }

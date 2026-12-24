@@ -6,7 +6,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.thinkingmode.model.Backup
 import com.example.thinkingmode.model.ThoughtRecord
+import com.example.thinkingmode.sync.*
+import kotlinx.coroutines.CancellationException
 import com.example.thinkingmode.model.displayTitle
 import com.example.thinkingmode.reminder.Reminders
 import com.example.thinkingmode.storage.RecordStore
@@ -31,11 +34,98 @@ class ThoughtViewModel(application: Application) : AndroidViewModel(application)
         draft = record
     }
 
+    private val github by lazy { GithubBackup() }
+    private val credentials = GithubCredentials(application)
+    var authorized by mutableStateOf(credentials.configured)
+        private set
+    var lastUpload by mutableStateOf(credentials.lastUpload)
+        private set
+    var hasPrevious by mutableStateOf(false)
+        private set
+    var uploadPlan by mutableStateOf<UploadPlan?>(null)
+        private set
+    var preview by mutableStateOf<Backup?>(null)
+        private set
+    var previewSource by mutableStateOf("")
+        private set
+    var backupStatus by mutableStateOf<String?>(null)
+        private set
+    var remoteBusy by mutableStateOf(false)
+        private set
+
+    fun cancelPreview() {
+        if (busy) return
+        preview = null
+        uploadPlan = null
+    }
+
+    private fun <T> runBackup(work: () -> T, done: (T) -> Unit) {
+        if (busy) return
+        busy = true
+        remoteBusy = true
+        backupStatus = null
+        viewModelScope.launch {
+            try {
+                done(withContext(Dispatchers.IO) { work() })
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                error = (failure as? BackupFailure)?.message ?: "备份操作未能确认，请检查网络和授权。若上传中断，请先下载预览。"
+            } finally {
+                busy = false
+                remoteBusy = false
+            }
+        }
+    }
+
+    fun saveToken(value: String?) = runBackup({ credentials.save(value) }) {
+        authorized = credentials.configured
+        backupStatus = if (authorized) "令牌已加密保存在本机。" else "已清除本机令牌。"
+    }
+
+    fun prepareUpload(password: CharArray) {
+        if (busy || !storageHealthy) return
+        val snapshot = records
+        runBackup({
+            try { github.prepare(credentials.token(), password, snapshot) }
+            finally { password.fill(0.toChar()) }
+        }) { plan ->
+            if (plan == null) backupStatus = "远端与本机一致，无需重复上传。"
+            else uploadPlan = plan
+        }
+    }
+
+    fun upload() {
+        val plan = uploadPlan ?: return
+        uploadPlan = null
+        runBackup({
+            github.upload(credentials.token(), plan)
+            credentials.uploaded()
+        }) {
+            lastUpload = credentials.lastUpload
+            backupStatus = "已备份 ${records.size} 篇手记。"
+        }
+    }
+
+    fun download(password: CharArray) = runBackup({
+        try { github.preview(if (credentials.configured) credentials.token() else null, password) }
+        finally { password.fill(0.toChar()) }
+    }) {
+        previewSource = "GitHub 备份"
+        preview = it
+    }
+
+    fun previous() = runBackup({ store.previous() }) {
+        previewSource = "恢复前的本机副本"
+        preview = it
+    }
+
     init { reload() }
     fun reload() {
         viewModelScope.launch {
             busy = true
             try {
+                hasPrevious = withContext(Dispatchers.IO) { store.hasPrevious() }
                 records = withContext(Dispatchers.IO) { store.load() }
                 storageHealthy = true
                 runCatching { withContext(Dispatchers.IO) { Reminders.replace(getApplication(), emptyList(), records) } }
@@ -50,7 +140,8 @@ class ThoughtViewModel(application: Application) : AndroidViewModel(application)
         busy = true
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) { store.write(next) }
+                hasPrevious = withContext(Dispatchers.IO) { store.write(next, restoring = forceReminders); store.hasPrevious() }
+                backupStatus = null
                 val previous = records; records = next; storageHealthy = true
                 runCatching { withContext(Dispatchers.IO) { Reminders.replace(getApplication(), previous, next, forceReminders) } }.onFailure { error = "记录已保存，但提醒安排失败。可以重新编辑提醒时间。" }
                 callback()
@@ -64,5 +155,5 @@ class ThoughtViewModel(application: Application) : AndroidViewModel(application)
         change(records.filterNot { it.id == safe.id } + safe, callback = callback)
     }
     fun delete(record: ThoughtRecord, callback: () -> Unit) = change(records.filterNot { it.id == record.id }.map { if (it.sourceId == record.id) it.copy(sourceId = null, sourceTitle = record.title) else it }, callback = callback)
-    fun restore(records: List<ThoughtRecord>, callback: () -> Unit) = change(records, forceReminders = true, callback = callback)
+    fun restore(records: List<ThoughtRecord>, callback: () -> Unit) = change(records, forceReminders = true) { preview = null; callback() }
 }

@@ -42,7 +42,7 @@ fun ModelLibrary(records: List<ThoughtRecord>, onCreate: (String) -> Unit, onRes
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            item { QuickNote { onCreate("note") } }
+            item { QuickNote(onCreate) }
             if (latest != null) item {
                 Surface({ onResume(latest) }, shape = RoundedCornerShape(15.dp)) {
                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
@@ -86,14 +86,42 @@ fun ModelLibrary(records: List<ThoughtRecord>, onCreate: (String) -> Unit, onRes
 }
 
 @Composable
-private fun QuickNote(onCreate: () -> Unit) {
+private fun QuickNote(onCreate: (String) -> Unit) {
+    var templateId by rememberSaveable { mutableStateOf<String?>(null) }
+    var expanded by remember { mutableStateOf(false) }
+    val selected = Templates.guided.find { it.id == templateId }
     Box(Modifier.fillMaxWidth().heightIn(min = 140.dp).clip(RoundedCornerShape(22.dp)).background(Color(0xFFEDF1DA))) {
         Image(painterResource(R.drawable.lake), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop, alignment = Alignment.Center)
         Column(Modifier.fillMaxWidth(.58f).padding(start = 17.dp, top = 14.dp, bottom = 13.dp)) {
             Text("随手记", color = Pine, style = MaterialTheme.typography.headlineMedium)
-            Text("写下此刻的想法", color = Color(0xFF35594C), style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.height(10.dp))
-            Button(onClick = onCreate, contentPadding = PaddingValues(horizontal = 17.dp),
+            Box {
+                TextButton(
+                    onClick = { expanded = true },
+                    contentPadding = PaddingValues(horizontal = 0.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = Pine),
+                ) {
+                    Text(selected?.title ?: "选择模板（可选）", style = MaterialTheme.typography.bodyMedium)
+                    Glyph(R.drawable.ic_dropdown, size = 18.dp)
+                }
+                DropdownMenu(expanded, { expanded = false }, modifier = Modifier.heightIn(max = 360.dp)) {
+                    DropdownMenuItem(
+                        text = { Text("不使用模板") },
+                        leadingIcon = { ModelIcon("note", 30.dp) },
+                        onClick = { templateId = null; expanded = false },
+                    )
+                    Templates.guided.forEach { template ->
+                        DropdownMenuItem(
+                            text = { Text(template.title) },
+                            leadingIcon = { ModelIcon(template.id, 30.dp) },
+                            onClick = { templateId = template.id; expanded = false },
+                        )
+                    }
+                }
+            }
+            Button(onClick = {
+                onCreate(selected?.id ?: "note")
+                templateId = null
+            }, contentPadding = PaddingValues(horizontal = 17.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Pine, contentColor = Color.White)) {
                 Glyph(R.drawable.ic_note, size = 17.dp)
                 Spacer(Modifier.width(7.dp))

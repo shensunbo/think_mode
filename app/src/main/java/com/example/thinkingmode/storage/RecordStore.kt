@@ -11,11 +11,13 @@ import java.io.File
 
 class RecordStore(context: Context) {
     private val file = AtomicFile(File(context.filesDir, "thought_records.json"))
+    private val safety = AtomicFile(File(context.filesDir, "before_restore.json"))
     companion object {
         const val MAX_BACKUP_BYTES = 8 * 1024 * 1024
         val json = Json { prettyPrint = true; encodeDefaults = true; ignoreUnknownKeys = false }
         fun encode(records: List<ThoughtRecord>): String = json.encodeToString(Backup(formatVersion = 1, records = records))
-        fun decode(text: String): List<ThoughtRecord> {
+        fun decode(text: String): List<ThoughtRecord> = parseBackup(text).records
+        fun parseBackup(text: String): Backup {
             require(text.toByteArray(Charsets.UTF_8).size <= MAX_BACKUP_BYTES) { "备份超过 8 MB，暂时无法导入。" }
             val backup = try { json.decodeFromString<Backup>(text) } catch (_: Exception) { throw IllegalArgumentException("文件不是有效的思考手记备份，或内容已损坏。") }
             require(backup.formatVersion == 1) { "暂不支持此备份版本，请使用版本 1 的备份。" }
@@ -38,15 +40,44 @@ class RecordStore(context: Context) {
                     require(matrix.options.all { o -> o.id.isNotBlank() && o.id.length <= 100 && o.name.length <= 1000 && o.scores.size <= 30 && o.scores.all { it.key in matrix.criteria.map { c -> c.id } && it.value.length <= 32 } }) { "矩阵评分结构无效。" }
                 }
             }
-            return records
+            return backup
         }
     }
-    @Synchronized fun load(): List<ThoughtRecord> = if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) emptyList() else decode(file.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() })
-    @Synchronized fun write(records: List<ThoughtRecord>) {
+
+    private fun AtomicFile.exists() = baseFile.exists() || File(baseFile.path + ".bak").exists()
+
+    private fun read(source: AtomicFile): Backup = source.openRead().use {
+        val bytes = it.readNBytes(MAX_BACKUP_BYTES + 1)
+        require(bytes.size <= MAX_BACKUP_BYTES) { "本地文件超过 8 MB。" }
+        parseBackup(bytes.decodeToString(throwOnInvalidSequence = true))
+    }
+
+    @Synchronized fun load(): List<ThoughtRecord> = if (file.exists()) read(file).records else emptyList()
+    @Synchronized fun previous(): Backup = read(safety)
+    @Synchronized fun hasPrevious(): Boolean = safety.exists()
+
+    @Synchronized fun write(records: List<ThoughtRecord>, restoring: Boolean = false) {
         val encoded = encode(records)
-        decode(encoded) // Never write a payload that this version cannot restore.
-        val stream = file.startWrite()
-        try { stream.write(encoded.toByteArray(Charsets.UTF_8)); file.finishWrite(stream) }
-        catch (error: Exception) { file.failWrite(stream); throw error }
+        decode(encoded)
+        if (restoring && file.exists()) {
+            val current = file.openRead().use { it.readNBytes(MAX_BACKUP_BYTES + 1) }
+            require(current.size <= MAX_BACKUP_BYTES) { "本地文件过大，未替换。" }
+            val valid = runCatching { parseBackup(current.decodeToString(throwOnInvalidSequence = true)) }.getOrNull()
+            if (valid == null) writeChecked(AtomicFile(File(file.baseFile.parentFile, "unreadable.json")), current)
+            else if (valid.records.isNotEmpty()) writeChecked(safety, current)
+        }
+        writeChecked(file, encoded.toByteArray())
+    }
+
+    private fun writeChecked(target: AtomicFile, encoded: ByteArray) {
+        val stream = target.startWrite()
+        try {
+            stream.write(encoded)
+            target.finishWrite(stream)
+        } catch (error: Exception) {
+            target.failWrite(stream)
+            throw error
+        }
+        check(target.openRead().use { it.readNBytes(MAX_BACKUP_BYTES + 1) }.contentEquals(encoded))
     }
 }
