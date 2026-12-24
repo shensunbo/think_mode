@@ -1,0 +1,42 @@
+{
+    "formatVersion": 1,
+    "exportedAt": 1798104927720,
+    "records": [
+        {
+            "id": "30c92407-45e5-48fe-bac0-61d5ab1c6bb7",
+            "templateId": "nvc",
+            "title": "261104 百合去看同事孩子",
+            "fields": {
+                "context": "261104 百合去看同事孩子。白天约好和自己一起回家，但晚上不知道她几点回来，也不知道去哪接",
+                "observation": "261104 百合去看同事孩子。白天约好和自己一起回家，但晚上不知道她几点回来，也不知道去哪接",
+                "feeling": "1. 很多疑问，很多不确定的东西，不跟自己说去哪多远，去做什么，大概几点回来，失落\n2. 自己一直看手机来确认最新的消息，感到焦虑",
+                "need": "需要大概的时间，不想要一直看手机来避免错过她的消息",
+                "request": "1. 跟自己说去哪，去做什么，大概几点回来"
+            },
+            "matrix": null,
+            "createdAt": 1793798823364,
+            "updatedAt": 1793799061378,
+            "sourceId": null,
+            "sourceTitle": null,
+            "reviewCompleted": false,
+            "reminderAt": null
+        },
+        {
+            "id": "badd7bd8-676b-45d2-98a4-98335f5289ef",
+            "templateId": "why",
+            "title": "与百合争论",
+            "fields": {
+                "problem": "昨天与百合在几个事件上发生了分歧:\n1. 女生搬去和三个男生合不合理\n2. 东亚人是不是普遍存在不想给别人添麻烦的想法\n... \n自己总试图用统计数据，已验证的内容说服她，但是她总是说自己知道这些事情，但是然后举反例，从相反的角度论证。",
+                "why1": "都想用自己掌握的内容将对方说服，且都不想被对方说服。",
+                "why2": "1. 认知失调"
+            },
+            "matrix": null,
+            "createdAt": 1798102659129,
+            "updatedAt": 1798103052590,
+            "sourceId": null,
+            "sourceTitle": null,
+            "reviewCompleted": false,
+            "reminderAt": null
+        }
+    ]
+}
