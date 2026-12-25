@@ -50,6 +50,8 @@ class ThoughtViewModel(application: Application) : AndroidViewModel(application)
         private set
     var backupStatus by mutableStateOf<String?>(null)
         private set
+    var noJsonBackup by mutableStateOf(false)
+        private set
     var remoteBusy by mutableStateOf(false)
         private set
 
@@ -83,13 +85,11 @@ class ThoughtViewModel(application: Application) : AndroidViewModel(application)
         backupStatus = if (authorized) "令牌已加密保存在本机。" else "已清除本机令牌。"
     }
 
-    fun prepareUpload(password: CharArray) {
+    fun prepareUpload() {
         if (busy || !storageHealthy) return
         val snapshot = records
-        runBackup({
-            try { github.prepare(credentials.token(), password, snapshot) }
-            finally { password.fill(0.toChar()) }
-        }) { plan ->
+        runBackup({ github.prepare(credentials.token(), snapshot) }) { plan ->
+            noJsonBackup = false
             if (plan == null) backupStatus = "远端与本机一致，无需重复上传。"
             else uploadPlan = plan
         }
@@ -102,16 +102,26 @@ class ThoughtViewModel(application: Application) : AndroidViewModel(application)
             github.upload(credentials.token(), plan)
             credentials.uploaded()
         }) {
+            noJsonBackup = false
             lastUpload = credentials.lastUpload
             backupStatus = "已备份 ${records.size} 篇手记。"
         }
     }
 
-    fun download(password: CharArray) = runBackup({
-        try { github.preview(if (credentials.configured) credentials.token() else null, password) }
+    fun download() = runBackup({ github.preview() }) { backup ->
+        noJsonBackup = backup == null
+        if (backup == null) backupStatus = "还没有公开的 JSON 备份。"
+        else {
+            previewSource = "GitHub 备份"
+            preview = backup
+        }
+    }
+
+    fun downloadLegacy(password: CharArray) = runBackup({
+        try { github.previewLegacy(password) }
         finally { password.fill(0.toChar()) }
     }) {
-        previewSource = "GitHub 备份"
+        previewSource = "旧版加密备份"
         preview = it
     }
 

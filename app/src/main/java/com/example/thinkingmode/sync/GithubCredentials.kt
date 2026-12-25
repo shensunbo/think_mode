@@ -10,15 +10,15 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Only GitHub authorization is stored. The backup password is supplied for each operation. */
+/** The write token stays on the device. JSON uploads have their own last-success time. */
 class GithubCredentials(context: Context) {
     private val prefs = context.getSharedPreferences("github_private", Context.MODE_PRIVATE)
     private val alias = "thinkingmode.token.v1"
     val configured get() = prefs.contains("token")
-    val lastUpload get() = prefs.getLong("lastUpload", 0)
+    val lastUpload get() = prefs.getLong("lastJsonUpload", 0)
 
     fun uploaded() {
-        prefs.edit().putLong("lastUpload", System.currentTimeMillis()).apply()
+        prefs.edit().putLong("lastJsonUpload", System.currentTimeMillis()).apply()
     }
 
     private fun key(): SecretKey {

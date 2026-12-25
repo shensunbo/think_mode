@@ -13,10 +13,9 @@ import java.util.Base64
 
 class RemoteBackupTest {
     private val notes = listOf(Templates.example("matrix"), Templates.example("nvc"))
-    private val password get() = "本地测试用密码-only-for-tests".toCharArray()
     private val sha = "a".repeat(40)
     private val path = "/repos/$REPOSITORY/contents/$BACKUP_PATH"
-    private val snapshot by lazy { BackupCipher.encrypt(notes, password) }
+    private val snapshot by lazy { RecordStore.encode(notes).toByteArray() }
     private val metadata get() = """{"type":"file","path":"$BACKUP_PATH","sha":"$sha","size":${snapshot.size}}"""
     private val ok = """{"content":{"path":"$BACKUP_PATH"}}"""
     private val fakeToken = "not-a-real-token"
@@ -41,16 +40,35 @@ class RemoteBackupTest {
         return Json.parseToJsonElement(buffer.readUtf8()).jsonObject
     }
 
-    @Test fun encryptedRoundTripUsesFreshRandomnessAndAuthenticatesContents() {
-        assertFalse(snapshot.contentEquals(BackupCipher.encrypt(notes, password)))
-        assertEquals(notes, BackupCipher.decrypt(snapshot, password).records)
-        assertThrows(BackupFailure::class.java) { BackupCipher.decrypt(snapshot, "wrong-password".toCharArray()) }
-        val damaged = snapshot.clone()
-        damaged[damaged.lastIndex] = (damaged.last().toInt() xor 1).toByte()
-        assertThrows(BackupFailure::class.java) { BackupCipher.decrypt(damaged, password) }
+    @Test fun noJsonDoesNotAutomaticallyDownloadTheLegacyBackup() {
+        val remote = service { request ->
+            assertEquals("GET", request.method)
+            assertNull(request.header("Authorization"))
+            assertEquals("/repos/$REPOSITORY/contents/data/thinking_mode/backup.json", request.url.encodedPath)
+            404 to ByteArray(0)
+        }
+        assertNull(remote.preview())
     }
 
-    @Test fun firstUploadOnlySendsEncryptedBytesToTheBackupFile() {
+    @Test fun legacyPreviewIsReadOnlyAndSeparateFromNewUploads() {
+        // Synthetic 0.3.0 fixture containing an empty journal.
+        val fixture = Base64.getDecoder().decode("VE0wMXNhbXBsZS1zYWx0LTAwMDFzYW1wbGUtaXYtMDE=") +
+            Base64.getDecoder().decode("7EsZqsaVKjEfJu6RbArvytItoqvmzpAmG8Wd4sc07r+HbvLCWGV4hqv1IcghNoIXIJrOSfG4N8bmRhFibd0H7g==")
+        val remote = service { request ->
+            assertEquals("GET", request.method)
+            assertNull(request.header("Authorization"))
+            if (request.url.encodedPath.endsWith("/backup.enc")) {
+                200 to metadata.replace("backup.json", "backup.enc").replace(snapshot.size.toString(), fixture.size.toString()).toByteArray()
+            } else {
+                assertEquals("/repos/$REPOSITORY/git/blobs/$sha", request.url.encodedPath)
+                200 to fixture
+            }
+        }
+        assertEquals(42L, remote.previewLegacy("test-fixture-only".toCharArray()).exportedAt)
+        assertThrows(BackupFailure::class.java) { remote.previewLegacy("incorrect-test-value".toCharArray()) }
+    }
+
+    @Test fun firstUploadProducesReadableLocalFormatWithoutCredentials() {
         var calls = 0
         val remote = service { request ->
             calls++
@@ -63,12 +81,15 @@ class RemoteBackupTest {
                 assertFalse(body.containsKey("sha"))
                 assertEquals(BRANCH, body.getValue("branch").jsonPrimitive.content)
                 val file = Base64.getDecoder().decode(body.getValue("content").jsonPrimitive.content)
-                assertFalse(file.decodeToString().contains(notes.first().title))
-                assertEquals(notes, BackupCipher.decrypt(file, password).records)
+                assertEquals("data/thinking_mode/backup.json", BACKUP_PATH)
+                val json = file.decodeToString()
+                assertTrue(json.contains(notes.first().title))
+                assertFalse(json.contains(fakeToken))
+                assertEquals(notes, RecordStore.decode(json))
                 201 to ok.toByteArray()
             }
         }
-        val plan = remote.prepare(fakeToken, password, notes)!!
+        val plan = remote.prepare(fakeToken, notes)!!
         assertEquals(1, calls)
         remote.upload(fakeToken, plan)
         assertEquals(2, calls)
@@ -84,9 +105,8 @@ class RemoteBackupTest {
                 200 to snapshot
             }
         }
-        assertNull(remote.prepare(fakeToken, password, notes))
-        assertEquals(notes, remote.preview(null, password).records)
-        assertThrows(BackupFailure::class.java) { remote.prepare(fakeToken, "wrong-password".toCharArray(), notes) }
+        assertNull(remote.prepare(fakeToken, notes))
+        assertEquals(notes, remote.preview()!!.records)
     }
 
     @Test fun changedFileIsNeverBlindlyRetried() {
@@ -102,7 +122,7 @@ class RemoteBackupTest {
                 else -> 200 to snapshot
             }
         }
-        val plan = remote.prepare(fakeToken, password, notes.take(1))!!
+        val plan = remote.prepare(fakeToken, notes.take(1))!!
         assertEquals(notes.size, plan.previousCount)
         assertThrows(BackupFailure::class.java) { remote.upload(fakeToken, plan) }
         assertEquals(1, writes)
@@ -115,17 +135,23 @@ class RemoteBackupTest {
             assertEquals("GET", request.method)
             401 to fakeToken.toByteArray()
         }
-        assertThrows(BackupFailure::class.java) { remote.prepare(fakeToken, password, emptyList()) }
-        val error = assertThrows(BackupFailure::class.java) { remote.prepare(fakeToken, password, notes) }
+        assertThrows(BackupFailure::class.java) { remote.prepare(fakeToken, emptyList()) }
+        val error = assertThrows(BackupFailure::class.java) { remote.prepare(fakeToken, notes) }
         assertFalse(error.message.orEmpty().contains(fakeToken))
         assertEquals(1, calls)
     }
 
-    @Test fun refuseOversizeAndTruncatedFilesBeforeDecryption() {
-        assertThrows(BackupFailure::class.java) { BackupCipher.decrypt(ByteArray(3), password) }
-        assertThrows(BackupFailure::class.java) { BackupCipher.decrypt(ByteArray(BackupCipher.MAX_FILE + 1), password) }
-        val remote = service { 200 to """{"type":"file","path":"$BACKUP_PATH","sha":"$sha","size":9000000}""".toByteArray() }
-        assertThrows(BackupFailure::class.java) { remote.preview(null, password) }
-        assertEquals(RecordStore.MAX_BACKUP_BYTES + 48, BackupCipher.MAX_FILE)
+    @Test fun rejectOversizedAndInvalidJsonBeforePreviewOrOverwrite() {
+        val oversized = service { 200 to metadata.replace(snapshot.size.toString(), "9000000").toByteArray() }
+        assertThrows(BackupFailure::class.java) { oversized.preview() }
+        for (data in listOf("broken".toByteArray(), byteArrayOf(-1), snapshot.copyOf(32),
+            """{"formatVersion":2,"records":[]}""".toByteArray())) {
+            val remote = service { request ->
+                assertEquals("GET", request.method)
+                200 to if (request.url.encodedPath == path) metadata.toByteArray() else data
+            }
+            assertThrows(BackupFailure::class.java) { remote.preview() }
+            assertThrows(BackupFailure::class.java) { remote.prepare(fakeToken, notes) }
+        }
     }
 }

@@ -156,7 +156,7 @@ import kotlinx.coroutines.withContext
 
 @Composable private fun Settings(model: ThoughtViewModel, modifier: Modifier, count: Int, busy: Boolean, storageHealthy: Boolean, onExport: () -> Unit, onImport: () -> Unit, onRetry: () -> Unit) {
     LazyColumn(modifier.fillMaxSize(), contentPadding=PaddingValues(20.dp), verticalArrangement=Arrangement.spacedBy(20.dp)) {
-        item {Column(Modifier.padding(top=16.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {Text("设置", style=MaterialTheme.typography.headlineMedium); Hint("思考手记 0.3.0 · 当前有 $count 条记录")}}
+        item {Column(Modifier.padding(top=16.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {Text("设置", style=MaterialTheme.typography.headlineMedium); Hint("思考手记 0.3.1 · 当前有 $count 条记录")}}
         if (!storageHealthy) item {NoteCard {Text("本地读取遇到问题", color=MaterialTheme.colorScheme.error); Hint("原文件已保留。你可以重试读取，或选择有效备份恢复。恢复前请确认备份正确。"); OutlinedButton(onClick=onRetry, enabled=!busy) {Text("重试读取")}}}
         item { RemoteBackup(model, busy) }
         if (model.hasPrevious) item {

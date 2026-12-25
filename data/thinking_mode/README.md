@@ -1,15 +1,10 @@
 # 思考手记远程备份区
 
-思考手记 0.3.0 使用 `shensunbo/think_mode` 的 `master` 分支。首次在手机上确认备份后，由应用创建 `data/thinking_mode/backup.enc`。此目录不需要空备份占位文件。
+0.3.1 起，应用通过 GitHub Contents API 在 `shensunbo/think_mode` 的 `master` 分支读写 `data/thinking_mode/backup.json`。首次确认上传时自动创建文件，不需要占位文件。
 
-- 只提交本说明和应用写入的加密文件。不要放入明文 JSON、令牌、密码、密钥或设备日志。
-- 仓库公开，任何人都能下载密文，查看提交时间和文件大小。请使用密码管理器生成并保管独立长密码。旧版密文会留在 Git 历史中。
-- 通过 GitHub Contents API 更新单个文件，写入时校验备份文件原 SHA。应用不会强推，其他文件的提交不要求用户重新下载仓库。
-- 备份密码与 GitHub 令牌独立。令牌只在应用端通过 Android Keystore 保护，备份密码不保存。应用不提供找回密码或从丢失密码的密文恢复记录的功能。
-- 下载时先验证文件、解密、校验原有版本 1 JSON 结构，预览后才可替换本地记录。本地导出的 JSON 仍为明文，不能直接改名为 backup.enc。
+- **仓库公开。** 所有记录、正文、矩阵、关联和提醒时间都以明文保存，任何人都可查看，Git 历史会保留旧版本。
+- 上传需要配置 GitHub 令牌，下载和恢复无需令牌或备份密码。令牌用 Android Keystore 保护，保留在手机端。
+- 文件与本地导出的版本 1 JSON 通用，最多 8 MiB、5,000 篇。更新时校验备份文件的原 SHA，遇到冲突请重新预览。
+- 0.3.0 的 `backup.enc` 保持原样。远端尚无 JSON 时，可点「下载并预览」再选「恢复旧版加密备份」，输入原密码预览。恢复只替换本地数据，公开上传需另行确认。
 
-## 格式 TM01
-
-文件前 32 字节依次为 ASCII 版本标记 TM01、16 字节随机盐和 12 字节随机 IV。该文件头同时作为 AES-256-GCM 附加认证数据。其后为备份密文和 16 字节认证标签。使用 PBKDF2-HMAC-SHA256 派生密钥，迭代 600,000 次。每次写入重新生成盐和 IV。明文最多 8 MiB、5,000 篇。
-
-[应用设置说明](../../readme.md) · [GitHub Contents API](https://docs.github.com/en/rest/repos/contents) · [Android Keystore](https://developer.android.com/privacy-and-security/keystore) · [OWASP 口令派生参数参考](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+[应用设置说明](../../readme.md) · [GitHub Contents API](https://docs.github.com/en/rest/repos/contents)

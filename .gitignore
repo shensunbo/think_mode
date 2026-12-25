@@ -5,7 +5,8 @@ local.properties
 *.iml
 .idea/
 artifacts/
-# GitHub stores only the encrypted snapshot and its directory documentation.
+# Allow only the app-managed backup paths and their documentation.
 data/thinking_mode/*
 !data/thinking_mode/README.md
 !data/thinking_mode/backup.enc
+!data/thinking_mode/backup.json

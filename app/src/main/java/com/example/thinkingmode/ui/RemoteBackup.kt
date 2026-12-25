@@ -14,7 +14,7 @@ import com.example.thinkingmode.ThoughtViewModel
 import com.example.thinkingmode.sync.*
 
 private enum class Operation(val title: String) {
-    TOKEN("设置 GitHub 令牌"), UPLOAD("备份到 GitHub"), DOWNLOAD("下载并预览")
+    TOKEN("设置 GitHub 令牌"), LEGACY("恢复旧版加密备份")
 }
 
 @Composable
@@ -24,16 +24,19 @@ fun RemoteBackup(model: ThoughtViewModel, busy: Boolean) {
         Text("GitHub 远程备份", style = MaterialTheme.typography.titleLarge)
         Text("$REPOSITORY · $BRANCH", style = MaterialTheme.typography.labelLarge, color = Forest)
         Hint(BACKUP_PATH)
-        Hint("仓库公开。手记在本机加密，只有手动确认后才会上传。备份密码不保存，遗失后无法恢复。")
+        Hint("手动上传后，任何人都能在公开仓库中阅读手记和历史版本。")
         if (model.lastUpload > 0) Hint("本机上次上传 · ${dateText(model.lastUpload, true)}")
         model.backupStatus?.let { Text(it, color = Forest) }
-        Button({ operation = if (model.authorized) Operation.UPLOAD else Operation.TOKEN },
+        Button({ if (model.authorized) model.prepareUpload() else operation = Operation.TOKEN },
             Modifier.fillMaxWidth(), enabled = !busy && (!model.authorized || model.storageHealthy && model.records.isNotEmpty())) {
             Text(if (model.authorized) "备份到 GitHub" else "设置 GitHub 令牌")
         }
         if (model.authorized && model.records.isEmpty()) Hint("保存第一篇手记后即可上传。")
-        OutlinedButton({ operation = Operation.DOWNLOAD }, Modifier.fillMaxWidth(), enabled = !busy) {
+        OutlinedButton(model::download, Modifier.fillMaxWidth(), enabled = !busy) {
             Text("下载并预览")
+        }
+        if (model.noJsonBackup) {
+            TextButton({ operation = Operation.LEGACY }, enabled = !busy) { Text("恢复旧版加密备份") }
         }
         if (model.authorized) Row {
             TextButton({ operation = Operation.TOKEN }, enabled = !busy) { Text("更新令牌") }
@@ -45,8 +48,7 @@ fun RemoteBackup(model: ThoughtViewModel, busy: Boolean) {
             operation = null
             when (action) {
                 Operation.TOKEN -> model.saveToken(secret)
-                Operation.UPLOAD -> model.prepareUpload(secret.toCharArray())
-                Operation.DOWNLOAD -> model.download(secret.toCharArray())
+                Operation.LEGACY -> model.downloadLegacy(secret.toCharArray())
             }
         }
     }
@@ -56,33 +58,24 @@ fun RemoteBackup(model: ThoughtViewModel, busy: Boolean) {
 private fun SecretDialog(action: Operation, dismiss: () -> Unit, submit: (String) -> Unit) {
     // Deliberately not saveable. Neither password nor token belongs in an Activity Bundle.
     var secret by remember { mutableStateOf("") }
-    var confirm by remember { mutableStateOf("") }
     val token = action == Operation.TOKEN
-    val uploading = action == Operation.UPLOAD
     AlertDialog(onDismissRequest = dismiss, title = { Text(action.title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Hint(when (action) {
                     Operation.TOKEN -> "创建仅限 $REPOSITORY 的细粒度令牌，授予 Contents 读写权限。令牌将用 Android Keystore 加密保存在本机。"
-                    Operation.UPLOAD -> "首次备份请设置 12 至 256 位独立长密码，已有备份请使用原密码。请另行保管，不要填 GitHub 令牌。"
-                    Operation.DOWNLOAD -> "输入创建备份时的密码。公开仓库可免令牌下载。预览不会更改本机手记。"
+                    Operation.LEGACY -> "仅用于读取 0.3.0 创建的 backup.enc。预览不会上传手记，也不会修改旧文件。"
                 })
-                SecretInput(if (token) "GitHub 令牌" else "备份密码", secret) {
+                SecretInput(if (token) "GitHub 令牌" else "旧版备份密码", secret) {
                     if (it.length <= (if (token) 512 else 256)) secret = it
-                }
-                if (uploading) {
-                    SecretInput("再次输入密码", confirm) { if (it.length <= 256) confirm = it }
-                    if (confirm.isNotEmpty() && confirm != secret) Hint("两次密码不一致")
                 }
             }
         },
         confirmButton = {
-            TextButton({ submit(secret) }, enabled = secret.isNotBlank() &&
-                (token || secret.length >= 12) && (!uploading || secret == confirm)) {
+            TextButton({ submit(secret) }, enabled = secret.isNotBlank()) {
                 Text(when (action) {
                     Operation.TOKEN -> "保存令牌"
-                    Operation.UPLOAD -> "检查远端"
-                    Operation.DOWNLOAD -> "下载预览"
+                    Operation.LEGACY -> "预览旧备份"
                 })
             }
         }, dismissButton = { TextButton(dismiss) { Text("取消") } })
@@ -102,13 +95,13 @@ fun BackupDialogs(model: ThoughtViewModel, restored: (Int) -> Unit) {
             text = { LinearProgressIndicator(Modifier.fillMaxWidth()) }, confirmButton = {})
     }
     model.uploadPlan?.let { plan ->
-        AlertDialog(onDismissRequest = model::cancelPreview, title = { Text("确认上传加密备份？") },
+        AlertDialog(onDismissRequest = model::cancelPreview, title = { Text("公开上传手记？") },
             text = {
                 val previous = plan.previousTime?.let { "将替换 ${dateText(it, true)} 的备份（${plan.previousCount} 篇）。" }
-                    ?: "将创建第一份备份。"
-                Text("本机共 ${model.records.size} 篇。$previous\n\n$REPOSITORY · $BRANCH\n$BACKUP_PATH\n\n仓库和提交历史公开，历史版本会保留密文。")
+                    ?: "将创建 JSON 备份。"
+                Text("本机共 ${model.records.size} 篇。$previous\n\n$REPOSITORY · $BRANCH\n$BACKUP_PATH\n\n手记将以明文 JSON 上传。任何人都能查看正文，Git 历史中也会保留旧版本。")
             },
-            confirmButton = { TextButton(model::upload, enabled = !model.busy) { Text("确认上传") } },
+            confirmButton = { TextButton(model::upload, enabled = !model.busy) { Text("确认公开上传") } },
             dismissButton = { TextButton(model::cancelPreview) { Text("取消") } })
     }
     model.preview?.let { backup ->
