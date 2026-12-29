@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="152dp" android:height="94dp" android:viewportWidth="152" android:viewportHeight="94">
+    <path android:fillColor="#FFD18D" android:pathData="M104,10a17,17 0,1 0,0.1,0"/>
+    <path android:fillColor="#F9DBB8" android:pathData="M8,94 Q64,60 72,64 Q86,68 98,56 Q116,42 128,46 L152,36 V94 Z"/>
+    <path android:fillColor="#EDBD93" android:pathData="M20,94 Q51,77 67,79 Q76,82 111,65 Q128,55 152,57 V94 Z"/>
+    <path android:fillColor="#CB9374" android:pathData="M83,94 Q111,81 125,82 L152,74 V94 Z"/>
+    <!-- Two folded birds facing one another. -->
+    <path android:fillColor="#216A5E" android:pathData="M15,51 L45,53 L31,20 L62,40 L70,33 L82,41 L71,39 L62,64 L47,70 Z"/>
+    <path android:fillColor="#408C7D" android:pathData="M31,20 L61,39 L52,54 Z"/>
+    <path android:fillColor="#A2CBBB" android:pathData="M15,51 L51,53 L62,64 Z"/>
+    <path android:fillColor="#164C43" android:pathData="M52,54 L70,33 L62,64 Z"/>
+    <path android:fillColor="#5A9E8C" android:pathData="M44,32 L43,15 L61,39 Z"/>
+    <path android:fillColor="#D65D37" android:pathData="M140,50 L118,53 L126,28 L102,44 L95,37 L85,44 L94,42 L102,63 L115,67 Z"/>
+    <path android:fillColor="#F9A356" android:pathData="M126,28 L102,44 L109,55 Z"/>
+    <path android:fillColor="#FFCE94" android:pathData="M140,50 L109,55 L102,63 Z"/>
+    <path android:fillColor="#AF472F" android:pathData="M109,55 L95,37 L102,63 Z"/>
+    <path android:fillColor="#EE8750" android:pathData="M118,34 L117,25 L102,44 Z"/>
+    <path android:strokeColor="#D18552" android:strokeWidth="1.4" android:strokeLineCap="round" android:pathData="M80,30 L78,26 M85,29 L86,23 M90,31 L94,27"/>
+</vector>

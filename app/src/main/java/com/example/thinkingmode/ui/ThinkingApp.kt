@@ -15,6 +15,7 @@ import com.example.thinkingmode.R
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.thinkingmode.ThoughtViewModel
+import com.example.thinkingmode.together.TogetherScreen
 import com.example.thinkingmode.model.Templates
 import com.example.thinkingmode.model.ThoughtRecord
 import com.example.thinkingmode.storage.RecordStore
@@ -73,7 +74,7 @@ import kotlinx.coroutines.withContext
     }
     LaunchedEffect(targetId, model.loaded) {
         if (targetId != null && model.loaded) {
-            if (route == "edit") pendingTarget=targetId else {
+            if (route == "edit" || route == "together") pendingTarget=targetId else {
                 model.records.find { it.id == targetId }?.let(::detail) ?: run { feedback = "这条记录已不存在。" }
             }
             onTargetHandled()
@@ -83,6 +84,9 @@ import kotlinx.coroutines.withContext
     val draft = model.draft
     when {
         !model.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        route == "together" -> TogetherScreen(onClose = { route = "home" }, onNote = { title, text ->
+            edit(Templates.create("note").copy(title = title, fields = mapOf("text" to text)))
+        })
         route == "edit" && draft != null -> RecordEditor(
             draft, draft != model.original, model.busy, onChange = { model.draft = it },
             onBack = {
@@ -126,7 +130,7 @@ import kotlinx.coroutines.withContext
                 Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
                     pages.SaveableStateProvider(tab) {
                         when (tab) {
-                            0 -> ModelLibrary(model.records, { edit(Templates.create(it)) }, ::edit)
+                            0 -> ModelLibrary(model.records, { edit(Templates.create(it)) }, ::edit) { route = "together" }
                             1 -> RecordList(model.records, false, ::detail) { tab = 0 }
                             2 -> RecordList(model.records, true, ::detail) { edit(Templates.create("review")) }
                             else -> Settings(model, Modifier, model.records.size, model.busy || fileBusy, model.storageHealthy,
@@ -148,7 +152,7 @@ import kotlinx.coroutines.withContext
         tab = 1
         feedback = "已恢复 $count 条记录。"
     }
-    if (pendingTarget != null) AlertDialog(onDismissRequest={pendingTarget=null}, title={Text("有一条复盘提醒")}, text={Text("你正在编辑草稿。请先保存或返回，再从待复盘中查看提醒记录。")}, confirmButton={TextButton(onClick={pendingTarget=null}) {Text("继续编辑")}})
+    if (pendingTarget != null) AlertDialog(onDismissRequest={pendingTarget=null}, title={Text("有一条复盘提醒")}, text={Text("当前操作结束后，可从复盘页查看提醒记录。")}, confirmButton={TextButton(onClick={pendingTarget=null}) {Text("知道了")}})
     if (pendingImport != null) AlertDialog(onDismissRequest={if (!model.busy) pendingImport=null}, title={Text("确认恢复备份？")}, text={Text("备份已通过格式校验，共 ${pendingImport!!.size} 条记录。恢复将替换设备上现有的 ${model.records.size} 条记录，并重新安排未来的提醒。将保留恢复前的非空记录作为本机副本。")}, confirmButton={TextButton(enabled=!model.busy, onClick={val incoming=pendingImport!!; model.restore(incoming) {pendingImport=null; selectedId=null; previousId=null; pages.removeState(1); pages.removeState(2); route="home"; tab=1; feedback="已恢复 ${incoming.size} 条记录。"}}) {Text(if(model.busy) "正在恢复…" else "替换并恢复")}}, dismissButton={TextButton(enabled=!model.busy,onClick={pendingImport=null}) {Text("取消")}})
     val message=model.error ?: feedback
     if (message != null) AlertDialog(onDismissRequest={model.error=null; feedback=null}, title={Text(if (model.error != null) "请留意" else "提示")}, text={Text(message)}, confirmButton={TextButton(onClick={model.error=null; feedback=null}) {Text("知道了")}})
@@ -156,7 +160,7 @@ import kotlinx.coroutines.withContext
 
 @Composable private fun Settings(model: ThoughtViewModel, modifier: Modifier, count: Int, busy: Boolean, storageHealthy: Boolean, onExport: () -> Unit, onImport: () -> Unit, onRetry: () -> Unit) {
     LazyColumn(modifier.fillMaxSize(), contentPadding=PaddingValues(20.dp), verticalArrangement=Arrangement.spacedBy(20.dp)) {
-        item {Column(Modifier.padding(top=16.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {Text("设置", style=MaterialTheme.typography.headlineMedium); Hint("思考手记 0.3.1 · 当前有 $count 条记录")}}
+        item {Column(Modifier.padding(top=16.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {Text("设置", style=MaterialTheme.typography.headlineMedium); Hint("思考手记 0.4.0 · 当前有 $count 条记录")}}
         if (!storageHealthy) item {NoteCard {Text("本地读取遇到问题", color=MaterialTheme.colorScheme.error); Hint("原文件已保留。你可以重试读取，或选择有效备份恢复。恢复前请确认备份正确。"); OutlinedButton(onClick=onRetry, enabled=!busy) {Text("重试读取")}}}
         item { RemoteBackup(model, busy) }
         if (model.hasPrevious) item {

@@ -26,7 +26,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Composable
-fun ModelLibrary(records: List<ThoughtRecord>, onCreate: (String) -> Unit, onResume: (ThoughtRecord) -> Unit) {
+fun ModelLibrary(records: List<ThoughtRecord>, onCreate: (String) -> Unit, onResume: (ThoughtRecord) -> Unit, onTogether: () -> Unit) {
     var category by rememberSaveable { mutableStateOf("全部") }
     val templates = Templates.guided.filter { category == "全部" || category == it.category }
     val latest = remember(records) { records.maxByOrNull { it.updatedAt } }
@@ -43,6 +43,25 @@ fun ModelLibrary(records: List<ThoughtRecord>, onCreate: (String) -> Unit, onRes
                 }
             }
             item { QuickNote(onCreate) }
+            item {
+                Surface(onTogether, Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+                    color = Color(0xFFFFEEDB), contentColor = Color(0xFF603A23)) {
+                    Box {
+                        Image(painterResource(R.drawable.together_landscape), null,
+                            Modifier.align(Alignment.BottomEnd).fillMaxWidth(.48f).heightIn(max = 100.dp),
+                            contentScale = ContentScale.FillWidth, alignment = Alignment.BottomEnd)
+                        Column(Modifier.fillMaxWidth(.61f).padding(start = 17.dp, top = 14.dp, bottom = 14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("一起决定", style = MaterialTheme.typography.titleLarge)
+                                Spacer(Modifier.width(6.dp))
+                                Glyph(R.drawable.ic_next, size = 17.dp)
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text("淘汰、评分或随机选", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
             if (latest != null) item {
                 Surface({ onResume(latest) }, shape = RoundedCornerShape(15.dp)) {
                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
