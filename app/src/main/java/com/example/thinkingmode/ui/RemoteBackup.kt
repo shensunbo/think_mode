@@ -11,7 +11,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.thinkingmode.ThoughtViewModel
+import com.example.thinkingmode.model.Backup
 import com.example.thinkingmode.sync.*
+
+internal fun Backup.poolNotice() = pools?.let { "将用备份中的 ${it.size} 组选项池替换本机选项池。" }
+    ?: "旧版备份不含选项池，将保留本机选项池。"
 
 private enum class Operation(val title: String) {
     TOKEN("设置 GitHub 令牌"), LEGACY("恢复旧版加密备份")
@@ -24,14 +28,14 @@ fun RemoteBackup(model: ThoughtViewModel, busy: Boolean) {
         Text("GitHub 远程备份", style = MaterialTheme.typography.titleLarge)
         Text("$REPOSITORY · $BRANCH", style = MaterialTheme.typography.labelLarge, color = Forest)
         Hint(BACKUP_PATH)
-        Hint("手动上传后，任何人都能在公开仓库中阅读手记和历史版本。")
+        Hint("手记和 ${model.pools.size} 组自定义选项池将公开上传。共同决策历史和常用参与人只留在本机。")
         if (model.lastUpload > 0) Hint("本机上次上传 · ${dateText(model.lastUpload, true)}")
         model.backupStatus?.let { Text(it, color = Forest) }
         Button({ if (model.authorized) model.prepareUpload() else operation = Operation.TOKEN },
-            Modifier.fillMaxWidth(), enabled = !busy && (!model.authorized || model.storageHealthy && model.records.isNotEmpty())) {
+            Modifier.fillMaxWidth(), enabled = !busy && (!model.authorized || model.storageHealthy && (model.records.isNotEmpty() || model.pools.isNotEmpty()))) {
             Text(if (model.authorized) "备份到 GitHub" else "设置 GitHub 令牌")
         }
-        if (model.authorized && model.records.isEmpty()) Hint("保存第一篇手记后即可上传。")
+        if (model.authorized && model.records.isEmpty() && model.pools.isEmpty()) Hint("保存手记或选项池后即可上传。")
         OutlinedButton(model::download, Modifier.fillMaxWidth(), enabled = !busy) {
             Text("下载并预览")
         }
@@ -97,9 +101,9 @@ fun BackupDialogs(model: ThoughtViewModel, restored: (Int) -> Unit) {
     model.uploadPlan?.let { plan ->
         AlertDialog(onDismissRequest = model::cancelPreview, title = { Text("公开上传手记？") },
             text = {
-                val previous = plan.previousTime?.let { "将替换 ${dateText(it, true)} 的备份（${plan.previousCount} 篇）。" }
+                val previous = plan.previousTime?.let { "将替换 ${dateText(it, true)} 的备份（${plan.previousCount} 篇手记、${plan.previousPools ?: 0} 组选项池）。" }
                     ?: "将创建 JSON 备份。"
-                Text("本机共 ${model.records.size} 篇。$previous\n\n$REPOSITORY · $BRANCH\n$BACKUP_PATH\n\n手记将以明文 JSON 上传。任何人都能查看正文，Git 历史中也会保留旧版本。")
+                Text("本机共 ${model.records.size} 篇手记、${model.pools.size} 组选项池。$previous\n\n$REPOSITORY · $BRANCH\n$BACKUP_PATH\n\n手记和选项池将以明文 JSON 上传。任何人都能查看正文，Git 历史中也会保留旧版本。")
             },
             confirmButton = { TextButton(model::upload, enabled = !model.busy) { Text("确认公开上传") } },
             dismissButton = { TextButton(model::cancelPreview) { Text("取消") } })
@@ -110,11 +114,12 @@ fun BackupDialogs(model: ThoughtViewModel, restored: (Int) -> Unit) {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("${dateText(backup.exportedAt, true)} · ${backup.records.size} 篇")
                     backup.records.sortedByDescending { it.updatedAt }.take(3).forEach { Hint(it.title.take(50)) }
+                    Text(backup.poolNotice())
                     Text("恢复将替换本机 ${model.records.size} 篇手记并重新安排提醒。当前非空记录会先保存为一份本地副本，替换上次的副本。")
                 }
             },
             confirmButton = {
-                TextButton({ model.restore(backup.records) { restored(backup.records.size) } }, enabled = !model.busy) {
+                TextButton({ model.restore(backup) { restored(backup.records.size) } }, enabled = !model.busy) {
                     Text("替换并恢复")
                 }
             }, dismissButton = { TextButton(model::cancelPreview, enabled = !model.busy) { Text("取消") } })

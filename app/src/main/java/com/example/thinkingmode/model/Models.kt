@@ -1,6 +1,9 @@
 package com.example.thinkingmode.model
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
+import com.example.thinkingmode.together.Pool
 import java.util.UUID
 
 @Serializable
@@ -23,8 +26,16 @@ data class ThoughtRecord(
     val reviewCompleted: Boolean = false,
     val reminderAt: Long? = null,
 )
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
-data class Backup(val formatVersion: Int, val exportedAt: Long = System.currentTimeMillis(), val records: List<ThoughtRecord>)
+data class Backup(
+    val formatVersion: Int,
+    val exportedAt: Long = System.currentTimeMillis(),
+    val records: List<ThoughtRecord>,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val pools: List<Pool>? = null,
+) {
+    fun restoredPools(local: List<Pool>) = pools ?: local
+}
 
 data class FieldDefinition(val key: String, val title: String, val hint: String)
 data class ThoughtTemplate(val id: String, val title: String, val category: String, val outcomeKey: String, val description: String, val fields: List<FieldDefinition>)

@@ -1,5 +1,6 @@
 package com.example.thinkingmode.sync
 
+import com.example.thinkingmode.together.Pool
 import com.example.thinkingmode.model.Backup
 import com.example.thinkingmode.model.ThoughtRecord
 import com.example.thinkingmode.storage.RecordStore
@@ -25,6 +26,7 @@ class UploadPlan(
     val expectedSha: String?,
     val previousCount: Int?,
     val previousTime: Long?,
+    val previousPools: Int?,
 )
 
 class GithubBackup(
@@ -99,14 +101,16 @@ class GithubBackup(
         return LegacyBackup.decrypt(bytes, password)
     }
 
-    fun prepare(token: String, local: List<ThoughtRecord>): UploadPlan? {
-        if (local.isEmpty()) throw BackupFailure("没有可备份的手记。")
+    fun prepare(token: String, local: List<ThoughtRecord>, pools: List<Pool> = emptyList()): UploadPlan? {
+        if (local.isEmpty() && pools.isEmpty()) throw BackupFailure("没有可备份的手记或选项池。")
         val sha = metadata(token)
         val previous = sha?.let { download(it, token) }
-        if (previous?.records == local) return null
-        val json = RecordStore.encode(local)
+        if (previous?.records == local && previous.pools.orEmpty() == pools) return null
+        if (local.isEmpty() && !previous?.records.isNullOrEmpty())
+            throw BackupFailure("本机手记为空，已阻止覆盖远端手记。请先下载预览。")
+        val json = RecordStore.encode(local, pools)
         RecordStore.decode(json)
-        return UploadPlan(json.toByteArray(), sha, previous?.records?.size, previous?.exportedAt)
+        return UploadPlan(json.toByteArray(), sha, previous?.records?.size, previous?.exportedAt, previous?.pools?.size)
     }
 
     fun upload(token: String, plan: UploadPlan) {

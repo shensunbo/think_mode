@@ -2,6 +2,7 @@ package com.example.thinkingmode.storage
 
 import android.content.Context
 import android.util.AtomicFile
+import com.example.thinkingmode.together.*
 import com.example.thinkingmode.model.Backup
 import com.example.thinkingmode.model.Templates
 import com.example.thinkingmode.model.ThoughtRecord
@@ -11,16 +12,22 @@ import java.io.File
 
 class RecordStore(context: Context) {
     private val file = AtomicFile(File(context.filesDir, "thought_records.json"))
+    private val oldPools = PoolStore(context)
     private val safety = AtomicFile(File(context.filesDir, "before_restore.json"))
     companion object {
         const val MAX_BACKUP_BYTES = 8 * 1024 * 1024
         val json = Json { prettyPrint = true; encodeDefaults = true; ignoreUnknownKeys = false }
-        fun encode(records: List<ThoughtRecord>): String = json.encodeToString(Backup(formatVersion = 1, records = records))
+        fun encode(records: List<ThoughtRecord>, pools: List<Pool>? = null): String =
+            json.encodeToString(Backup(formatVersion = if (pools == null) 1 else 2, records = records, pools = pools))
         fun decode(text: String): List<ThoughtRecord> = parseBackup(text).records
         fun parseBackup(text: String): Backup {
             require(text.toByteArray(Charsets.UTF_8).size <= MAX_BACKUP_BYTES) { "备份超过 8 MB，暂时无法导入。" }
             val backup = try { json.decodeFromString<Backup>(text) } catch (_: Exception) { throw IllegalArgumentException("文件不是有效的思考手记备份，或内容已损坏。") }
-            require(backup.formatVersion == 1) { "暂不支持此备份版本，请使用版本 1 的备份。" }
+            require(backup.formatVersion == if (backup.pools == null) 1 else 2) { "备份版本与内容不匹配。" }
+            backup.pools?.let { pools ->
+                require(pools.size <= MAX_POOLS && pools.distinctBy { it.name }.size == pools.size &&
+                    pools.all { it.valid() }) { "选项池数量、名称或内容无效。" }
+            }
             require(backup.records.size <= 5000) { "备份记录超过 5000 条。" }
             val records = backup.records
             require(records.map { it.id }.distinct().size == records.size) { "备份含有重复记录编号。" }
@@ -53,18 +60,32 @@ class RecordStore(context: Context) {
     }
 
     @Synchronized fun load(): List<ThoughtRecord> = if (file.exists()) read(file).records else emptyList()
+    @Synchronized fun snapshot(): Backup {
+        val current = if (file.exists()) read(file) else Backup(1, records = emptyList())
+        return if (current.pools != null) current else current.copy(formatVersion = 2, pools = oldPools.load())
+    }
     @Synchronized fun previous(): Backup = read(safety)
     @Synchronized fun hasPrevious(): Boolean = safety.exists()
 
-    @Synchronized fun write(records: List<ThoughtRecord>, restoring: Boolean = false) {
-        val encoded = encode(records)
+    @Synchronized fun write(records: List<ThoughtRecord>, pools: List<Pool>, restoring: Boolean = false) {
+        val encoded = encode(records, pools)
         decode(encoded)
         if (restoring && file.exists()) {
             val current = file.openRead().use { it.readNBytes(MAX_BACKUP_BYTES + 1) }
             require(current.size <= MAX_BACKUP_BYTES) { "本地文件过大，未替换。" }
             val valid = runCatching { parseBackup(current.decodeToString(throwOnInvalidSequence = true)) }.getOrNull()
             if (valid == null) writeChecked(AtomicFile(File(file.baseFile.parentFile, "unreadable.json")), current)
-            else if (valid.records.isNotEmpty()) writeChecked(safety, current)
+            else {
+                val previousPools = valid.pools ?: oldPools.load()
+                if (valid.records.isNotEmpty() || previousPools.isNotEmpty()) {
+                    val before = encode(valid.records, previousPools)
+                    parseBackup(before)
+                    writeChecked(safety, before.toByteArray())
+                }
+            }
+        } else if (restoring) {
+            val previousPools = oldPools.load()
+            if (previousPools.isNotEmpty()) writeChecked(safety, encode(emptyList(), previousPools).toByteArray())
         }
         writeChecked(file, encoded.toByteArray())
     }

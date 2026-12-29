@@ -23,7 +23,7 @@ internal fun PoolLibrary(saved: List<Pool>?, setup: Setup, save: (List<Pool>) ->
         item {
             NoteCard {
                 Text("我的选项池 · ${custom.size}", style = MaterialTheme.typography.titleMedium)
-                Hint("只保存在本机。使用选项池会替换本轮问题和候选项。")
+                Hint("使用后替换本轮问题和候选项。手动备份到 GitHub 时会公开自定义选项池。")
                 when {
                     saved == null -> Text("选项池读取失败，已保留原数据。", color = MaterialTheme.colorScheme.error)
                     !canCreate -> Hint("已达到 $MAX_POOLS 组上限，可编辑或删除旧选项池。")

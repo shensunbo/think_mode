@@ -1,6 +1,7 @@
 package com.example.thinkingmode
 
 import com.example.thinkingmode.model.Templates
+import com.example.thinkingmode.together.Pool
 import com.example.thinkingmode.storage.RecordStore
 import com.example.thinkingmode.sync.*
 import kotlinx.serialization.json.*
@@ -107,6 +108,30 @@ class RemoteBackupTest {
         }
         assertNull(remote.prepare(fakeToken, notes))
         assertEquals(notes, remote.preview()!!.records)
+    }
+
+    @Test fun poolChangeAloneTriggersUploadAndCanBePreviewed() {
+        val pools = listOf(Pool("周末", listOf("散步", "露营")))
+        var saved = snapshot
+        val remote = service { request ->
+            when {
+                request.method == "PUT" -> {
+                    val body = uploadBody(request)
+                    assertEquals(sha, body.getValue("sha").jsonPrimitive.content)
+                    saved = Base64.getDecoder().decode(body.getValue("content").jsonPrimitive.content)
+                    assertFalse(saved.decodeToString().contains("favorites"))
+                    assertFalse(saved.decodeToString().contains("ballots"))
+                    200 to ok.toByteArray()
+                }
+                request.url.encodedPath == path -> 200 to metadata.toByteArray()
+                else -> 200 to saved
+            }
+        }
+        val plan = remote.prepare(fakeToken, notes, pools)!!
+        remote.upload(fakeToken, plan)
+        assertEquals(pools, remote.preview()!!.pools)
+        assertNull(remote.prepare(fakeToken, notes, pools))
+        assertThrows(BackupFailure::class.java) { remote.prepare(fakeToken, emptyList(), pools) }
     }
 
     @Test fun changedFileIsNeverBlindlyRetried() {

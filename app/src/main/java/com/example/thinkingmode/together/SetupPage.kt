@@ -17,19 +17,22 @@ import com.example.thinkingmode.R
 import com.example.thinkingmode.ui.*
 
 @Composable
-internal fun SetupPage(setup: Setup, onChange: (Setup) -> Unit, pools: () -> Unit, start: () -> Unit) {
+internal fun SetupPage(
+    setup: Setup, book: DecisionBook?, busy: Boolean, saveFavorites: (List<String>, () -> Unit) -> Unit,
+    onChange: (Setup) -> Unit, pools: () -> Unit, start: () -> Unit) {
     var editingOptions by rememberSaveable { mutableStateOf(false) }
     var editingNames by rememberSaveable { mutableStateOf(false) }
     val count = setup.included.size
     val people = setup.names.size
+    val openChoice = setup.method == Method.NEEDS || setup.method == Method.ROTATE
     Page(action = {
         val label = when {
             setup.question.isBlank() -> "请先写下问题"
-            count < 2 -> "至少选中两项"
+            !openChoice && count < 2 -> "至少选中两项"
             setup.method == Method.DRAW -> "从 $count 项中抽一个"
             else -> "开始${setup.method.title} · $people 人"
         }
-        MainButton(label, count >= 2 && setup.question.isNotBlank(), start)
+        MainButton(label, (openChoice || count >= 2) && setup.question.isNotBlank() && !busy, start)
     }) {
         OutlinedTextField(setup.question, { if (it.length <= 60) onChange(setup.copy(question = it)) },
             Modifier.fillMaxWidth().padding(top = 5.dp), label = { Text("要决定什么？") },
@@ -50,24 +53,25 @@ internal fun SetupPage(setup: Setup, onChange: (Setup) -> Unit, pools: () -> Uni
                         leadingIcon = if (active) { { Text("✓", color = Forest) } } else null)
                 }
             }
-            Hint("点击可临时排除或重新加入。")
+            Hint(if (openChoice) "候选项仅供参考，之后可写新方案。" else "点击可临时排除或重新加入。")
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("决定方式", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            if (setup.method != Method.DRAW) {
-                IconButton({ onChange(setup.copy(names = setup.names.dropLast(1))) },
-                    Modifier.semantics { contentDescription = "减少一人" }, enabled = people > 2) {
-                    Text("−", style = MaterialTheme.typography.titleLarge)
-                }
-                TextButton({ editingNames = true }, contentPadding = PaddingValues(horizontal = 4.dp)) {
-                    Text("$people 人", style = MaterialTheme.typography.titleMedium)
-                    Glyph(R.drawable.ic_note, "修改昵称", size = 16.dp)
-                }
-                IconButton({
-                    val name = (1..MAX_PEOPLE).map { "玩家 $it" }.first { it !in setup.names }
-                    onChange(setup.copy(names = setup.names + name))
-                }, enabled = people < MAX_PEOPLE) { Glyph(R.drawable.ic_add, "增加一人") }
+            IconButton({ onChange(setup.copy(names = setup.names.dropLast(1))) },
+                Modifier.semantics { contentDescription = "减少一人" }, enabled = people > 2) {
+                Text("−", style = MaterialTheme.typography.titleLarge)
             }
+            TextButton({ editingNames = true }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                Text("$people 人", style = MaterialTheme.typography.titleMedium)
+                Glyph(R.drawable.ic_note, "修改昵称", size = 16.dp)
+            }
+            IconButton({
+                val name = (1..MAX_PEOPLE).map { "玩家 $it" }.first { it !in setup.names }
+                onChange(setup.copy(names = setup.names + name))
+            }, enabled = people < MAX_PEOPLE) { Glyph(R.drawable.ic_add, "增加一人") }
+        }
+        TextButton({ editingNames = true }, Modifier.fillMaxWidth()) {
+            Text("参与人 · ${setup.names.joinToString("、")}")
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Method.entries.forEach { method ->
@@ -76,6 +80,8 @@ internal fun SetupPage(setup: Setup, onChange: (Setup) -> Unit, pools: () -> Uni
                     Method.ELIMINATE -> R.drawable.ic_turns
                     Method.RATE -> R.drawable.ic_rate
                     Method.DRAW -> R.drawable.ic_draw
+                    Method.ROTATE -> R.drawable.ic_review
+                    Method.NEEDS -> R.drawable.ic_nvc
                 }
                 Surface({ onChange(setup.copy(method = method)) }, Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(15.dp),
@@ -94,11 +100,12 @@ internal fun SetupPage(setup: Setup, onChange: (Setup) -> Unit, pools: () -> Uni
                 }
             }
         }
-        if (setup.method != Method.DRAW) {
-            Hint(setup.names.joinToString("、"))
-            if (setup.method == Method.ELIMINATE && count in 2..people) {
-                Hint("本轮只需淘汰 ${count - 1} 次，可能有人轮不到。想让每人都参与，可以增加候选项或改用独立评分。")
-            }
+        if (setup.method == Method.ROTATE) {
+            val rotation = setup.rotation(book?.history.orEmpty())
+            Hint("本轮由 ${setup.names[rotation.nextIndex]} 决定，确认保存后轮换。")
+        }
+        if (setup.method == Method.ELIMINATE && count in 2..people) {
+            Hint("本轮只需淘汰 ${count - 1} 次，可能有人轮不到。想让每人都参与，可以增加候选项或改用独立评分。")
         }
         OutlinedButton(pools, Modifier.fillMaxWidth()) { Text("保存或管理常用选项池") }
     }
@@ -109,26 +116,69 @@ internal fun SetupPage(setup: Setup, onChange: (Setup) -> Unit, pools: () -> Uni
         }
     }
     if (editingNames) {
-        var names by rememberSaveable { mutableStateOf<List<String>>(ArrayList(setup.names)) }
-        val trimmed = names.map { it.trim() }
-        val valid = trimmed.none { it.isEmpty() } && trimmed.distinct().size == people
-        AlertDialog(onDismissRequest = { editingNames = false }, title = { Text("参与人昵称") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    names.forEachIndexed { index, name ->
-                        OutlinedTextField(name, { value ->
-                            if (value.length <= 12) names = names.mapIndexed { i, old -> if (i == index) value else old }
-                        }, label = { Text("第 ${index + 1} 位") }, singleLine = true)
-                    }
-                    if (!valid) Hint("昵称不能为空或重复。")
-                }
-            },
-            confirmButton = { TextButton({
-                onChange(setup.copy(names = trimmed))
+        ParticipantDialog(setup.names, book?.favorites, busy, dismiss = { editingNames = false }) { names, favorites ->
+            val apply = {
+                onChange(setup.copy(names = names))
                 editingNames = false
-            }, enabled = valid) { Text("确定") } },
-            dismissButton = { TextButton({ editingNames = false }) { Text("取消") } })
+            }
+            if (book != null && book.favorites != favorites) saveFavorites(favorites, apply) else apply()
+        }
     }
+}
+
+@Composable
+private fun ParticipantDialog(
+    initial: List<String>, saved: List<String>?, busy: Boolean, dismiss: () -> Unit,
+    confirm: (List<String>, List<String>) -> Unit,
+) {
+    var names by rememberSaveable { mutableStateOf<List<String>>(ArrayList(initial)) }
+    var favorites by rememberSaveable { mutableStateOf<List<String>>(ArrayList(saved.orEmpty())) }
+    var slot by rememberSaveable { mutableIntStateOf(0) }
+    val trimmed = names.map { it.trim() }
+    val valid = trimmed.none { it.isEmpty() } && trimmed.distinct().size == names.size
+    fun replace(index: Int, value: String) { names = names.mapIndexed { i, old -> if (i == index) value else old } }
+    AlertDialog(onDismissRequest = dismiss, title = { Text("本轮参与人") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (saved != null) {
+                    Text("常用参与人 · ${favorites.size}/$MAX_FAVORITES", style = MaterialTheme.typography.titleMedium)
+                    Hint(if (favorites.isEmpty()) "填写昵称后点星标，确定时保存。" else "点昵称填入第 ${slot + 1} 位，点序号切换要填的位置。")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        favorites.forEach { name ->
+                            FilterChip(name in trimmed, {
+                                val current = trimmed.indexOf(name)
+                                if (current >= 0) replace(current, names[slot])
+                                replace(slot, name)
+                                slot = (slot + 1) % names.size
+                            }, label = { Text(name) })
+                        }
+                    }
+                }
+                names.forEachIndexed { index, value ->
+                    val name = value.trim()
+                    OutlinedTextField(value, { if (it.length <= 12) replace(index, it) }, Modifier.fillMaxWidth(),
+                        label = { Text("第 ${index + 1} 位") }, singleLine = true,
+                        leadingIcon = {
+                            IconButton({ slot = index }) {
+                                Text("${index + 1}", color = if (slot == index) Forest else MaterialTheme.colorScheme.outline)
+                            }
+                        }, trailingIcon = {
+                            if (saved != null) IconButton({
+                                favorites = if (name in favorites) favorites - name else favorites + name
+                            }, enabled = name.isNotBlank() && (name in favorites || favorites.size < MAX_FAVORITES),
+                                modifier = Modifier.semantics {
+                                    contentDescription = if (name in favorites) "移除常用参与人" else "加入常用参与人"
+                                }) {
+                                Text(if (name in favorites) "★" else "☆", color = Forest, style = MaterialTheme.typography.titleLarge)
+                            }
+                        })
+                }
+                if (!valid) Hint("昵称不能为空或重复。")
+                if (favorites.isNotEmpty()) Hint("取消星标可移出常用名单，历史记录保持原样。")
+            }
+        },
+        confirmButton = { TextButton({ confirm(trimmed, favorites) }, enabled = valid && !busy) { Text("确定") } },
+        dismissButton = { TextButton(dismiss, enabled = !busy) { Text("取消") } })
 }
 
 @Composable

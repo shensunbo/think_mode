@@ -11,6 +11,8 @@ const val VETO = -1
 enum class Method(val title: String, val description: String) {
     ELIMINATE("轮流淘汰", "随机选先手，每次排除一项"),
     RATE("独立评分", "轮流打分，最后一起揭晓"),
+    ROTATE("轮流决策", "记住上次谁做主，按顺序轮换"),
+    NEEDS("需求协商", "说出需求和底线，一起找方案"),
     DRAW("随机选择", "从入选项里等概率抽一个"),
 }
 
@@ -51,19 +53,24 @@ data class Setup(
 
     fun toggle(option: String) = copy(excluded = if (option in excluded) excluded - option else excluded + option)
 
-    fun begin(random: Random = Random.Default): Round {
+    fun begin(random: Random = Random.Default, history: List<DecisionEntry> = emptyList()): Round {
         val choices = included
-        require(choices.size in 2..MAX_OPTIONS && choices.distinct().size == choices.size)
+        require(choices.size <= MAX_OPTIONS && choices.distinct().size == choices.size)
+        require(choices.size >= 2 || method == Method.NEEDS || method == Method.ROTATE)
         require(names.size in 2..MAX_PEOPLE && names.distinct().size == names.size)
         return when (method) {
             Method.ELIMINATE -> Round(this, Stage.ELIMINATE, first = random.nextInt(names.size))
-            Method.RATE -> Round(this, Stage.PASS)
+            Method.RATE, Method.NEEDS -> Round(this, Stage.PASS)
+            Method.ROTATE -> {
+                val rotation = rotation(history)
+                Round(this, Stage.CHOOSE, first = rotation.nextIndex, cycle = rotation.order)
+            }
             Method.DRAW -> Round(this, Stage.RESULT, drawn = choices.random(random))
         }
     }
 }
 
-enum class Stage { ELIMINATE, PASS, RATE, REVEAL, RESULT }
+enum class Stage { ELIMINATE, PASS, RATE, NEEDS, REVEAL, CHOOSE, RESULT }
 
 @Serializable
 data class Round(
@@ -72,11 +79,19 @@ data class Round(
     val first: Int = 0,
     val removed: List<String> = emptyList(),
     val ballots: List<List<Int>> = emptyList(),
+    val needs: List<Position> = emptyList(),
+    val agreed: String? = null,
+    val passes: Int = 0,
+    val cycle: List<String> = emptyList(),
     val drawn: String? = null,
     val drawNumber: Int = 1,
 ) {
     val remaining get() = setup.included - removed.toSet()
-    fun playerAt(turn: Int) = setup.names[(first + turn) % setup.names.size]
+    fun playerAt(turn: Int): String {
+        val order = cycle.ifEmpty { setup.names }
+        val start = if (cycle.isEmpty()) first else order.indexOf(setup.names[first])
+        return order[(start + turn) % order.size]
+    }
 
     fun eliminate(option: String): Round {
         require(stage == Stage.ELIMINATE && option in remaining)
@@ -90,7 +105,7 @@ data class Round(
 
     fun receive(): Round {
         require(stage == Stage.PASS)
-        return copy(stage = Stage.RATE)
+        return copy(stage = if (setup.method == Method.NEEDS) Stage.NEEDS else Stage.RATE)
     }
 
     fun submit(scores: List<Int>): Round {
@@ -99,9 +114,25 @@ data class Round(
         return copy(ballots = next, stage = if (next.size == setup.names.size) Stage.REVEAL else Stage.PASS)
     }
 
+    fun share(position: Position): Round {
+        require(stage == Stage.NEEDS && position.valid())
+        val next = needs + position
+        return copy(needs = next, stage = if (next.size == setup.names.size) Stage.REVEAL else Stage.PASS)
+    }
+
+    fun passTurn(): Round {
+        require(stage == Stage.CHOOSE && setup.method == Method.ROTATE)
+        return copy(passes = passes + 1)
+    }
+
+    fun agree(choice: String): Round {
+        require(stage == Stage.CHOOSE && choice.isNotBlank() && choice.length <= 200)
+        return copy(stage = Stage.RESULT, agreed = choice.trim())
+    }
+
     fun reveal(): Round {
         require(stage == Stage.REVEAL)
-        return copy(stage = Stage.RESULT)
+        return copy(stage = if (setup.method == Method.NEEDS) Stage.CHOOSE else Stage.RESULT)
     }
 
     fun drawAgain(random: Random = Random.Default): Round {

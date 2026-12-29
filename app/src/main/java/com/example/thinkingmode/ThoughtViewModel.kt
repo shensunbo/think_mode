@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.thinkingmode.model.Backup
+import com.example.thinkingmode.together.*
 import com.example.thinkingmode.model.ThoughtRecord
 import com.example.thinkingmode.sync.*
 import kotlinx.coroutines.CancellationException
@@ -19,6 +20,29 @@ import kotlinx.coroutines.withContext
 
 class ThoughtViewModel(application: Application) : AndroidViewModel(application) {
     private val store = RecordStore(application)
+    private val decisionStore = DecisionStore(application)
+    var book by mutableStateOf<DecisionBook?>(null)
+        private set
+    var pools by mutableStateOf<List<Pool>>(emptyList())
+        private set
+
+    fun saveBook(next: DecisionBook, done: () -> Unit) {
+        if (busy || book == null) return
+        busy = true
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { decisionStore.save(next) }
+                book = next
+                done()
+            } catch (failure: Exception) {
+                error = (failure as? IllegalArgumentException)?.message ?: "保存共同决策失败，请检查可用空间后重试。"
+            } finally { busy = false }
+        }
+    }
+
+    fun savePools(next: List<Pool>) {
+        if (storageHealthy) change(records, nextPools = next)
+    }
     var records by mutableStateOf<List<ThoughtRecord>>(emptyList()); private set
     var loaded by mutableStateOf(false); private set
     var busy by mutableStateOf(false); private set
@@ -88,7 +112,8 @@ class ThoughtViewModel(application: Application) : AndroidViewModel(application)
     fun prepareUpload() {
         if (busy || !storageHealthy) return
         val snapshot = records
-        runBackup({ github.prepare(credentials.token(), snapshot) }) { plan ->
+        val poolSnapshot = pools
+        runBackup({ github.prepare(credentials.token(), snapshot, poolSnapshot) }) { plan ->
             noJsonBackup = false
             if (plan == null) backupStatus = "远端与本机一致，无需重复上传。"
             else uploadPlan = plan
@@ -104,7 +129,7 @@ class ThoughtViewModel(application: Application) : AndroidViewModel(application)
         }) {
             noJsonBackup = false
             lastUpload = credentials.lastUpload
-            backupStatus = "已备份 ${records.size} 篇手记。"
+            backupStatus = "已备份 ${records.size} 篇手记和 ${pools.size} 组选项池。"
         }
     }
 
@@ -134,9 +159,13 @@ class ThoughtViewModel(application: Application) : AndroidViewModel(application)
     fun reload() {
         viewModelScope.launch {
             busy = true
+            book = runCatching { withContext(Dispatchers.IO) { decisionStore.load() } }
+                .onFailure { error = "共同决策历史未能读取，原文件已保留。" }.getOrNull()
             try {
                 hasPrevious = withContext(Dispatchers.IO) { store.hasPrevious() }
-                records = withContext(Dispatchers.IO) { store.load() }
+                val snapshot = withContext(Dispatchers.IO) { store.snapshot() }
+                records = snapshot.records
+                pools = snapshot.pools.orEmpty()
                 storageHealthy = true
                 runCatching { withContext(Dispatchers.IO) { Reminders.replace(getApplication(), emptyList(), records) } }
                     .onFailure { error = "手记已读取，部分提醒未能安排。" }
@@ -145,12 +174,13 @@ class ThoughtViewModel(application: Application) : AndroidViewModel(application)
             loaded = true; busy = false
         }
     }
-    private fun change(next: List<ThoughtRecord>, forceReminders: Boolean = false, callback: () -> Unit = {}) {
+    private fun change(next: List<ThoughtRecord>, forceReminders: Boolean = false, nextPools: List<Pool> = pools, callback: () -> Unit = {}) {
         if (busy) return
         busy = true
         viewModelScope.launch {
             try {
-                hasPrevious = withContext(Dispatchers.IO) { store.write(next, restoring = forceReminders); store.hasPrevious() }
+                hasPrevious = withContext(Dispatchers.IO) { store.write(next, nextPools, restoring = forceReminders); store.hasPrevious() }
+                pools = nextPools
                 backupStatus = null
                 val previous = records; records = next; storageHealthy = true
                 runCatching { withContext(Dispatchers.IO) { Reminders.replace(getApplication(), previous, next, forceReminders) } }.onFailure { error = "记录已保存，但提醒安排失败。可以重新编辑提醒时间。" }
@@ -165,5 +195,9 @@ class ThoughtViewModel(application: Application) : AndroidViewModel(application)
         change(records.filterNot { it.id == safe.id } + safe, callback = callback)
     }
     fun delete(record: ThoughtRecord, callback: () -> Unit) = change(records.filterNot { it.id == record.id }.map { if (it.sourceId == record.id) it.copy(sourceId = null, sourceTitle = record.title) else it }, callback = callback)
-    fun restore(records: List<ThoughtRecord>, callback: () -> Unit) = change(records, forceReminders = true) { preview = null; callback() }
+    fun restore(backup: Backup, callback: () -> Unit) =
+        change(backup.records, forceReminders = true, nextPools = backup.restoredPools(pools)) {
+            preview = null
+            callback()
+        }
 }

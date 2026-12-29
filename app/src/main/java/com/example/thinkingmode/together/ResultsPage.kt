@@ -16,7 +16,7 @@ import com.example.thinkingmode.ui.*
 
 @Composable
 internal fun ResultsPage(
-    round: Round, update: (Round) -> Unit, adjust: () -> Unit, onNote: (String, String) -> Unit,
+    round: Round, update: (Round) -> Unit, adjust: () -> Unit, record: (DecisionEntry) -> Unit, onNote: (String, String) -> Unit,
 ) {
     val setup = round.setup
     val method = setup.method
@@ -26,15 +26,18 @@ internal fun ResultsPage(
         Method.RATE -> ratings.winners(rule)
         Method.ELIMINATE -> round.remaining
         Method.DRAW -> listOfNotNull(round.drawn)
+        Method.ROTATE, Method.NEEDS -> listOfNotNull(round.agreed)
     }
     var tieBreak by rememberSaveable(rule) { mutableStateOf<String?>(null) }
     val answer = tieBreak ?: winners.joinToString("、")
     val label = when {
         winners.isEmpty() -> "每一项都有人不能接受，换一组选项试试。"
-        tieBreak != null -> "从并列项中抽出"
+        tieBreak != null -> "并列后的选择"
         winners.size > 1 -> "并列推荐 · ${winners.size} 项"
         method == Method.DRAW -> "第 ${round.drawNumber} 次抽取"
         method == Method.RATE -> rule.title
+        method == Method.ROTATE -> "${round.playerAt(round.passes)} 的决定"
+        method == Method.NEEDS -> "共同方案"
         else -> "最后留下"
     }
     Page(action = {
@@ -42,7 +45,11 @@ internal fun ResultsPage(
             OutlinedButton(adjust, Modifier.weight(1f).heightIn(min = 50.dp)) { Text("调整选项") }
             Box(Modifier.weight(1f)) {
                 MainButton(if (method == Method.DRAW) "再抽一次" else "再来一轮") {
-                    update(if (method == Method.DRAW) round.drawAgain() else setup.begin())
+                    update(when (method) {
+                        Method.DRAW -> round.drawAgain()
+                        Method.ROTATE -> round.copy(stage = Stage.CHOOSE, agreed = null, passes = 0)
+                        else -> setup.begin()
+                    })
                 }
             }
         }
@@ -68,16 +75,26 @@ internal fun ResultsPage(
             }
             Hint(rule.description)
         }
+        if (answer.isNotEmpty()) {
+            if (winners.size > 1 && tieBreak == null) {
+                Hint("并列时，点选最终决定或从中抽一个。")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    winners.forEach { item -> OutlinedButton({ tieBreak = item }) { Text(item) } }
+                }
+            } else MainButton("确认决定并记录") { record(round.entry(answer, rule.takeIf { method == Method.RATE })) }
+        }
         if (answer.isNotEmpty()) OutlinedButton({
             val text = buildString {
                 appendLine("一起决定 · ${method.title}")
-                appendLine("候选项：${setup.included.joinToString("、")}")
+                if (setup.included.isNotEmpty()) appendLine("候选项：${setup.included.joinToString("、")}")
                 if (method == Method.RATE) appendLine("评分方式：${rule.title}")
                 append("$label：$answer")
             }
             onNote(setup.question.trim(), text)
         }, Modifier.fillMaxWidth()) { Text("转为手记草稿") }
         when (method) {
+            Method.ROTATE -> Hint("确认保存后将轮到 ${round.playerAt(round.passes + 1)}。")
+            Method.NEEDS -> Positions(round)
             Method.DRAW -> NoteCard {
                 Text("本轮候选 · ${setup.included.size} 项", style = MaterialTheme.typography.titleMedium)
                 Text(setup.included.joinToString("、"))
